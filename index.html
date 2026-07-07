@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>維港‧灣畔自動更表</title>
+    
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="灣畔更表">
+    <link rel="apple-touch-icon" href="https://upload.wikimedia.org/wikipedia/commons/thumb/c/ca/China_Overseas_Land_and_Investment_logo.svg/1024px-China_Overseas_Land_and_Investment_logo.svg.png">
+    
+    <link rel="manifest" href="manifest.json">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; padding: 15px; }
+        .container { max-width: 100%; margin: 0 auto; background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); border-top: 6px solid #0056b3; }
+        h2 { text-align: center; color: #0056b3; font-size: 1.2rem; margin-top: 0; }
+        .section { margin-bottom: 15px; padding: 12px; background: #f9f9f9; border-radius: 8px; border-left: 4px solid #0056b3; }
+        label { font-weight: bold; display: block; margin-bottom: 8px; font-size: 0.95rem; }
+        input[type="file"], input[type="date"], input[type="text"] { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; font-size: 16px; /* 防止 iOS 自動放大 */ }
+        .unit-group { margin-bottom: 10px; }
+        .unit-group span { display: block; font-weight: 600; color: #0056b3; margin-bottom: 4px; font-size: 0.9rem; }
+        textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; font-size: 16px; }
+        button { background-color: #0056b3; color: white; border: none; padding: 15px; font-size: 16px; border-radius: 5px; cursor: pointer; width: 100%; margin-bottom: 15px; font-weight: bold; }
+        .copy-btn { background-color: #28a745; }
+        .result-area { height: 250px; background-color: #eef2f5; font-size: 14px; }
+        .save-badge { float: right; font-size: 0.8em; color: #28a745; display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>🏢 維港‧灣畔更表 (PWA)</h2>
+
+    <div class="section">
+        <label>📂 上載 Excel 更表 (.xlsx):</label>
+        <input type="file" id="excelFile" accept=".xlsx, .xls">
+        <div id="uploadStatus" style="color:#d9534f; font-size:0.85em; margin-top:5px; font-weight:bold;">⚠️ 未上載</div>
+    </div>
+
+    <div class="section">
+        <label>📅 日期:</label>
+        <input type="date" id="dutyDate" onchange="generateMessage()">
+        <label style="margin-top: 10px; font-weight: normal; color:#d9534f; font-size: 0.9em;">
+            <input type="checkbox" id="isHoliday" onchange="generateMessage()"> 公眾假期 (大使16人)
+        </label>
+    </div>
+
+    <div class="section">
+        <label>🏠 開放單位設定 <span id="saveBadge" class="save-badge">✅ 已儲存</span></label>
+        <div class="unit-group"><span>1房：</span><input type="text" id="flat_1bed" oninput="handleInput()"></div>
+        <div class="unit-group"><span>2房（開廚）：</span><input type="text" id="flat_2bed_open" oninput="handleInput()"></div>
+        <div class="unit-group"><span>2房（梗廚）：</span><input type="text" id="flat_2bed_close" oninput="handleInput()"></div>
+        <div class="unit-group"><span>2房+儲物房（梗廚）：</span><input type="text" id="flat_2bed_store" oninput="handleInput()"></div>
+        <div class="unit-group"><span>3房1套（開廚）：</span><input type="text" id="flat_3bed_open" oninput="handleInput()"></div>
+        <div class="unit-group"><span>3房1套+工作間連洗手間：</span><input type="text" id="flat_3bed_work" oninput="handleInput()"></div>
+        <label style="margin-top: 10px; font-size: 0.9rem;">備註:</label>
+        <textarea id="flat_remarks" oninput="handleInput()" style="height: 80px;"></textarea>
+    </div>
+
+    <textarea id="resultMessage" class="result-area" readonly placeholder="訊息會自動生成..."></textarea>
+    <button class="copy-btn" onclick="copyToClipboard()">📋 複製 (Copy to WhatsApp)</button>
+</div>
+
+<script>
+    let rosterData = []; 
+    const salesPool = ["Moon", "Joe", "Andrew", "Ankie", "Eric", "Stephen", "Peter"];
+    const internPool = ["Sammi", "Karina", "Renne"];
+
+    const defaultSettings = {
+        flat_1bed: "T1A-17C", flat_2bed_open: "T1A-17D, T1A-17E, T1B-17B", flat_2bed_close: "T1C-17G",
+        flat_2bed_store: "T1B-17A, T2A-17A, T2B-17J, T2A-17J", flat_3bed_open: "T5B-17B",
+        flat_3bed_work: "*T1A-17A, T1A-17B, T5B-17A",
+        flat_remarks: "#為已裝飾無改動示範單位\n*為已裝飾有改動示範單位\n\n示位單位狀況大致良好，均達開放標準。"
+    };
+
+    window.onload = function() {
+        document.getElementById('dutyDate').valueAsDate = new Date();
+        loadSettings();
+    };
+
+    function loadSettings() {
+        const fields = Object.keys(defaultSettings);
+        fields.forEach(field => {
+            const savedValue = localStorage.getItem('vv_' + field);
+            document.getElementById(field).value = savedValue !== null ? savedValue : defaultSettings[field];
+        });
+    }
+
+    function handleInput() {
+        generateMessage();
+        saveSettings();
+    }
+
+    function saveSettings() {
+        Object.keys(defaultSettings).forEach(field => {
+            localStorage.setItem('vv_' + field, document.getElementById(field).value);
+        });
+        const badge = document.getElementById('saveBadge');
+        badge.style.display = 'inline';
+        setTimeout(() => { badge.style.display = 'none'; }, 2000);
+    }
+
+    document.getElementById('excelFile').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const workbook = XLSX.read(new Uint8Array(e.target.result), {type: 'array'});
+                rosterData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {header: 1});
+                document.getElementById('uploadStatus').innerText = `✅ Excel 讀取成功`;
+                document.getElementById('uploadStatus').style.color = "#28a745";
+                generateMessage();
+            } catch (error) {
+                document.getElementById('uploadStatus').innerText = "❌ 格式錯誤";
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    });
+
+    function generateMessage() {
+        const dateInput = document.getElementById('dutyDate').value;
+        if (!dateInput) return;
+        
+        const d = new Date(dateInput);
+        const weekdayNum = d.getDay(); 
+        // 修正了這裡的星期幾顯示問題 (加入了 ${} 包裝陣列變數)
+        const formattedDate = `${d.getDate()}/${d.getMonth()+1}/${d.getFullYear()} (${["日","一","二","三","四","五","六"][weekdayNum]})`;
+
+        let ambassadorCount = (weekdayNum === 0 || weekdayNum === 6 || document.getElementById('isHoliday').checked) ? 16 : 15;
+        let salesToday = [], internToday = [];
+
+        if (rosterData.length > 0) {
+            const targetCol = d.getDate() + 2; 
+            for (let i = 4; i < rosterData.length; i++) {
+                let row = rosterData[i];
+                if (!row || !row[0]) continue; 
+                let cellName = String(row[0]), shiftValue = String(row[targetCol] || "").trim().toUpperCase();
+                
+                if (shiftValue.includes('VV') || shiftValue.includes('VW')) {
+                    salesPool.forEach(n => { if (cellName.includes(n) && !salesToday.includes(n)) salesToday.push(n); });
+                    internPool.forEach(n => { if (cellName.includes(n) && !internToday.includes(n)) internToday.push(n); });
+                }
+            }
+        } else {
+            document.getElementById('resultMessage').value = "請先上載 Excel 檔案。"; return;
+        }
+
+        let showflatText = "";
+        ['1bed', '2bed_open', '2bed_close', '2bed_store', '3bed_open', '3bed_work'].forEach(k => {
+            let label = document.querySelector(`#flat_${k}`).previousElementSibling.innerText;
+            let val = document.getElementById(`flat_${k}`).value.trim();
+            if (val) showflatText += `${label}${val}\n`;
+        });
+        showflatText += `\n${document.getElementById('flat_remarks').value.trim()}`;
+
+        document.getElementById('resultMessage').value = `維港‧灣畔現樓\n${formattedDate}\n\n⏰當值時間：10:30pm-7:00pm\n\n👤當值人員\n銷售 ：${salesToday.length?salesToday.join(', ')+' ('+salesToday.length+'人)':'無 (0人)'}\n實習生：${internToday.length?internToday.join(', ')+' ('+internToday.length+'人)':'無 (0人)'}\n服務大使：${ambassadorCount}人\n清潔：3人\n\n「開放示範單位」：\n${showflatText}`;
+    }
+
+    function copyToClipboard() {
+        const t = document.getElementById('resultMessage');
+        t.select(); t.setSelectionRange(0, 99999); 
+        navigator.clipboard.writeText(t.value).then(() => alert("✅ 已複製")).catch(() => alert("請手動複製"));
+    }
+
+    // PWA Service Worker 註冊
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('sw.js').catch(err => console.log('SW registration failed: ', err));
+        });
+    }
+</script>
+</body>
+</html>
